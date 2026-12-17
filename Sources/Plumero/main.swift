@@ -26,7 +26,9 @@ if CommandLine.arguments.contains("--diagnostico") {
         print("      \(l.detail)")
     }
     print("arranque:")
-    for item in StartupItem.scan(procs: procs) { print("  \(item.running ? "corriendo" : "en espera")\t\(item.label)\t\(item.what)") }
+    for item in StartupItem.scan(procs: procs) {
+        print("  \(item.removed ? "quitado  " : item.running ? "corriendo" : "en espera")\t\(item.label)\t\(item.what)")
+    }
     exit(0)
 }
 
@@ -136,6 +138,52 @@ do {
         print("Vigía quitado.")
         exit(0)
     }
+}
+
+// Prueba interna de quitar y devolver al arranque, con un agente descartable: Plumero --probar-arranque
+if CommandLine.arguments.contains("--probar-arranque") {
+    let label = "app.plumero.prueba-arranque"
+    let path = NSHomeDirectory() + "/Library/LaunchAgents/\(label).plist"
+    let domain = StartupControl.domain(.user)
+    func launchctl(_ a: [String]) -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = a
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        try? p.run()
+        p.waitUntilExit()
+        return p.terminationStatus
+    }
+    func loaded() -> Bool { launchctl(["print", "\(domain)/\(label)"]) == 0 }
+    func item() -> StartupItem? { StartupItem.scan(procs: Sampler().sample()).first { $0.label == label } }
+    let plist: [String: Any] = ["Label": label, "ProgramArguments": ["/bin/sleep", "600"], "RunAtLoad": true]
+    try! PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: URL(fileURLWithPath: path))
+    _ = launchctl(["enable", "\(domain)/\(label)"])
+    _ = launchctl(["bootstrap", domain, path])
+    usleep(500_000)
+
+    var pass = true
+    func check(_ name: String, _ ok: Bool) { print("\(ok ? "bien " : "MAL  ")\(name)"); if !ok { pass = false } }
+    check("arranca cargado y aparece en la lista como activo", loaded() && item()?.removed == false)
+    if let it = item() {
+        check("quitar devuelve hecho", StartupControl.set(it, removed: true) == .done)
+        check("quitado: launchd ya no lo tiene cargado", !loaded())
+        check("quitado: no se deja volver a cargar", launchctl(["bootstrap", domain, path]) != 0 && !loaded())
+        check("quitado: la lista lo marca como quitado y el archivo sigue", item()?.removed == true && FileManager.default.fileExists(atPath: path))
+    }
+    if let it = item() {
+        check("devolver devuelve hecho", StartupControl.set(it, removed: false) == .done)
+        usleep(500_000)
+        check("devuelto: cargado otra vez y activo en la lista", loaded() && item()?.removed == false)
+    }
+    check("nombre raro rechazado", !StartupControl.validLabel("a; rm -rf x") && !StartupControl.validLabel(""))
+    check("lectura de deshabilitados", StartupControl.parseDisabled("\t\"a.b\" => disabled\n\t\"c.d\" => enabled\n\t\"e\" => true\n") == ["a.b", "e"])
+
+    _ = launchctl(["bootout", "\(domain)/\(label)"])
+    try? FileManager.default.removeItem(atPath: path)
+    print(pass ? "CORRECTO" : "FALLÓ")
+    exit(pass ? 0 : 1)
 }
 
 // Para abrir directo en una pantalla: Plumero --pantalla leftovers

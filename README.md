@@ -9,7 +9,7 @@ App gratuita y de código abierto para entender por qué una Mac está lenta y c
 - **Resumen.** Dice en una frase si la memoria alcanza, cuánto se comprimió y cuánto se mudó al disco, y enumera las causas.
 - **Qué ocupa la memoria.** Cada app sumada con todo lo que abrió: pestañas, conectores, tareas. Tildar una le pide salir.
 - **Sobras de trabajo.** Tests que siguen corriendo mucho después de lanzados, procesos de desarrollo que quedaron sin dueño y sesiones de agentes (Claude Code, Codex) con sus conectores.
-- **Arranca solo.** Actualizadores y servicios de terceros que macOS inicia sin que los abras, explicados en castellano llano.
+- **Arranca solo.** Actualizadores y servicios de terceros que macOS inicia sin que los abras, explicados en castellano llano. Cada uno se puede quitar del arranque: se detiene y deja de iniciarse solo, sin desinstalar nada, y se devuelve desde la misma pantalla. Para los servicios del sistema, macOS pide la contraseña.
 
 ## Cómo cuida lo abierto
 

@@ -304,11 +304,15 @@ struct LeftoverRow: View {
 
 struct StartupView: View {
     @Environment(AppModel.self) private var model
+    @StateObject private var pending = Box<StartupItem?>(nil)
 
     var body: some View {
+        @Bindable var model = model
+        let active = model.startup.filter { !$0.removed }
+        let removed = model.startup.filter(\.removed)
         VStack(spacing: 0) {
             ScreenHeader(title: "Arranca solo",
-                         subtitle: "Programas de terceros que macOS inicia sin que los abras. Plumero no los borra: se quitan desinstalando la app dueña o desde Configuración del Sistema.") {
+                         subtitle: "Programas de terceros que macOS inicia sin que los abras. Quitarlos del arranque no desinstala nada y se puede deshacer acá mismo.") {
                 Button("Abrir Ítems de inicio…") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
                         NSWorkspace.shared.open(url)
@@ -321,25 +325,78 @@ struct StartupView: View {
                            message: "Acá aparecen los actualizadores y servicios que otras apps dejan instalados.")
             } else {
                 List {
-                        ForEach(model.startup) { item in
-                            HStack(alignment: .top, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.what)
-                                    Text(item.label).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
-                                }
-                                Spacer(minLength: 12)
-                                VStack(alignment: .trailing, spacing: 3) {
-                                    Text(item.running ? "Corriendo ahora" : "En espera")
-                                        .foregroundStyle(item.running ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-                                    Text(scope(item.scope)).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Button("Mostrar") { revealInFinder(item.path) }
-                            }
-                            .padding(.vertical, 4)
+                    if !active.isEmpty {
+                        Section(removed.isEmpty ? "" : "Arrancan solos") {
+                            ForEach(active) { row($0) }
                         }
+                    }
+                    if !removed.isEmpty {
+                        Section("Quitados del arranque") {
+                            ForEach(removed) { row($0) }
+                        }
+                    }
                 }
             }
         }
+        .alert("¿Quitar del arranque?", isPresented: Binding(get: { pending.value != nil }, set: { if !$0 { pending.value = nil } }),
+               presenting: pending.value) { item in
+            Button("Quitar del arranque") {
+                pending.value = nil
+                Task { await model.setStartup(item, removed: true) }
+            }
+            Button("Cancelar", role: .cancel) { pending.value = nil }
+        } message: { item in
+            Text(confirmation(item))
+        }
+        .alert("No se pudo cambiar", isPresented: Binding(get: { model.startupError != nil }, set: { if !$0 { model.startupError = nil } })) {
+            Button("Entendido", role: .cancel) { model.startupError = nil }
+        } message: {
+            Text(model.startupError ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ item: StartupItem) -> some View {
+        let busy = model.startupBusy == item.id
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.what).foregroundStyle(item.removed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+                Text(item.label).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            Spacer(minLength: 12)
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(status(item))
+                    .foregroundStyle(item.running && !item.removed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                Text(scope(item.scope)).font(.caption).foregroundStyle(.secondary)
+            }
+            Button("Mostrar") { revealInFinder(item.path) }
+            if busy {
+                ProgressView().controlSize(.small).frame(width: 150)
+            } else if item.removed {
+                Button("Devolver al arranque") { Task { await model.setStartup(item, removed: false) } }
+                    .frame(width: 150, alignment: .trailing)
+                    .disabled(model.startupBusy != nil)
+            } else {
+                Button("Quitar del arranque") { pending.value = item }
+                    .frame(width: 150, alignment: .trailing)
+                    .disabled(model.startupBusy != nil)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func status(_ item: StartupItem) -> String {
+        if item.removed { return item.running ? "Quitado; sigue abierto hasta reiniciar" : "No arranca solo" }
+        return item.running ? "Corriendo ahora" : "En espera"
+    }
+
+    private func confirmation(_ item: StartupItem) -> String {
+        var text = "\(item.what)\n\(item.label)\n\nSe detiene ahora y deja de iniciarse solo. No se desinstala nada: lo devolvés desde esta misma pantalla."
+        text += " La app dueña puede volver a ponerlo cuando se actualice."
+        if StartupControl.needsPassword(item.scope) {
+            text += "\n\nEs un servicio del sistema: macOS te va a pedir la contraseña de administrador."
+        }
+        return text
     }
 
     private func scope(_ scope: StartupItem.Scope) -> String {

@@ -71,6 +71,9 @@ final class AppModel {
     var closePhase: ClosePhase = .review
     var summary = CloseSummary()
     var escobaInstalled = false
+    /// El ítem de arranque que se está cambiando ahora, para no ofrecer dos cambios a la vez.
+    var startupBusy: String?
+    var startupError: String?
 
     @ObservationIgnored private let worker = Worker()
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -98,6 +101,21 @@ final class AppModel {
         if let startup { self.startup = startup }
         let valid = Set(report.groups.map(\.id) + report.leftovers.map(\.id))
         ticked.formIntersection(valid)
+    }
+
+    // MARK: Arranque
+
+    /// Quita un programa del arranque o lo devuelve, y vuelve a leer la lista.
+    func setStartup(_ item: StartupItem, removed: Bool) async {
+        guard startupBusy == nil else { return }
+        startupBusy = item.id
+        let outcome = await Task.detached(priority: .userInitiated) { StartupControl.set(item, removed: removed) }.value
+        let worker = worker
+        if let fresh = await Task.detached(priority: .utility) { worker.collect(withStartup: true) }.value.1 { startup = fresh }
+        startupBusy = nil
+        if case .failed(let why) = outcome {
+            startupError = "\(removed ? "No se pudo quitar del arranque" : "No se pudo devolver al arranque"): \(item.label). \(why)"
+        }
     }
 
     // MARK: Tildar

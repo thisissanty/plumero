@@ -222,6 +222,8 @@ public struct StartupItem: Identifiable, Sendable {
     public let what: String
     public let scope: Scope
     public let running: Bool
+    /// Quitado del arranque: launchd lo tiene marcado para no cargarlo. El archivo sigue en su lugar.
+    public let removed: Bool
     public var id: String { path }
 
     static let known: [(String, String)] = [
@@ -241,6 +243,7 @@ public struct StartupItem: Identifiable, Sendable {
         ("com.gemalto", "Lector de tarjetas y cédula (Gemalto)."),
         ("gg.now", "Limpieza de now.gg / BlueStacks."),
         ("com.openai", "Actualizador de una app de OpenAI."),
+        ("app.plumero.vigia", "El vigía de Plumero: mide cada 10 minutos y avisa si falta memoria."),
     ]
 
     public static func scan(procs: [Proc]) -> [StartupItem] {
@@ -251,6 +254,8 @@ public struct StartupItem: Identifiable, Sendable {
             ("/Library/LaunchDaemons", .daemon),
         ]
         var out: [StartupItem] = []
+        let offUser = StartupControl.disabledLabels(.user)
+        let offSystem = StartupControl.disabledLabels(.daemon)
         for (folder, scope) in places {
             let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
             for name in names.sorted() where name.hasSuffix(".plist") {
@@ -262,10 +267,12 @@ public struct StartupItem: Identifiable, Sendable {
                 let label = plist["Label"] as? String ?? (name as NSString).deletingPathExtension
                 let program = plist["Program"] as? String ?? (plist["ProgramArguments"] as? [String])?.first ?? ""
                 let what = known.first { label.hasPrefix($0.0) }?.1 ?? "Programa de terceros sin descripción conocida."
+                let removed = (scope == .daemon ? offSystem : offUser).contains(label)
                 out.append(StartupItem(path: path, label: label, program: program, what: what, scope: scope,
-                                       running: !program.isEmpty && running.contains(program)))
+                                       running: !program.isEmpty && running.contains(program), removed: removed))
             }
         }
-        return out
+        // Lo que sigue arrancando solo va primero; lo ya quitado, al final.
+        return out.filter { !$0.removed } + out.filter(\.removed)
     }
 }

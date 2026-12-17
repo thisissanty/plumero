@@ -72,7 +72,9 @@ struct ContentView: View {
         guard let report = model.report else { return nil }
         switch pane {
         case .leftovers: return report.leftovers.isEmpty ? nil : Text("\(report.leftovers.count)")
-        case .startup: return model.startup.isEmpty ? nil : Text("\(model.startup.count)")
+        case .startup:
+            let active = model.startup.filter { !$0.removed }.count
+            return active == 0 ? nil : Text("\(active)")
         default: return nil
         }
     }

@@ -74,6 +74,8 @@ final class AppModel {
     /// El ítem de arranque que se está cambiando ahora, para no ofrecer dos cambios a la vez.
     var startupBusy: String?
     var startupError: String?
+    var uninstallPlan: UninstallPlan?
+    var startupNotice: String?
 
     @ObservationIgnored private let worker = Worker()
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -115,6 +117,29 @@ final class AppModel {
         startupBusy = nil
         if case .failed(let why) = outcome {
             startupError = "\(removed ? "No se pudo quitar del arranque" : "No se pudo devolver al arranque"): \(item.label). \(why)"
+        }
+    }
+
+    /// Arma la lista de lo que se iría y abre la hoja de confirmación.
+    func prepareUninstall(_ item: StartupItem) async {
+        guard startupBusy == nil else { return }
+        startupBusy = item.id
+        uninstallPlan = await Task.detached(priority: .userInitiated) { Uninstaller.plan(for: item) }.value
+        startupBusy = nil
+    }
+
+    func uninstall(_ plan: UninstallPlan) async {
+        uninstallPlan = nil
+        guard startupBusy == nil else { return }
+        startupBusy = plan.item.id
+        let outcome = await Task.detached(priority: .userInitiated) { Uninstaller.run(plan) }.value
+        let worker = worker
+        if let fresh = await Task.detached(priority: .utility) { worker.collect(withStartup: true) }.value.1 { startup = fresh }
+        startupBusy = nil
+        switch outcome {
+        case .done: startupNotice = "Listo: \(plan.item.what) Quedó en la Papelera (\(Fmt.disk(plan.bytes))); vaciala para recuperar el espacio."
+        case .cancelled: break
+        case .failed(let why): startupError = "No se pudo eliminar \(plan.item.label). \(why)"
         }
     }
 

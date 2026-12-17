@@ -72,7 +72,7 @@ public enum StartupControl {
         "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    static func run(_ tool: String, _ arguments: [String]) -> (status: Int32, out: String, err: String) {
+    public static func run(_ tool: String, _ arguments: [String]) -> (status: Int32, out: String, err: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = arguments

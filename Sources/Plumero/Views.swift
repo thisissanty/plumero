@@ -312,7 +312,7 @@ struct StartupView: View {
         let removed = model.startup.filter(\.removed)
         VStack(spacing: 0) {
             ScreenHeader(title: "Arranca solo",
-                         subtitle: "Programas de terceros que macOS inicia sin que los abras. Quitarlos del arranque no desinstala nada y se puede deshacer acá mismo.") {
+                         subtitle: "Programas de terceros que macOS inicia sin que los abras. Quitarlos del arranque no desinstala nada y se deshace acá mismo; en «Más» también se pueden eliminar de la computadora.") {
                 Button("Abrir Ítems de inicio…") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
                         NSWorkspace.shared.open(url)
@@ -348,6 +348,12 @@ struct StartupView: View {
         } message: { item in
             Text(confirmation(item))
         }
+        .sheet(item: $model.uninstallPlan) { plan in UninstallSheet(plan: plan).environment(model) }
+        .alert("Eliminado", isPresented: Binding(get: { model.startupNotice != nil }, set: { if !$0 { model.startupNotice = nil } })) {
+            Button("Entendido", role: .cancel) { model.startupNotice = nil }
+        } message: {
+            Text(model.startupNotice ?? "")
+        }
         .alert("No se pudo cambiar", isPresented: Binding(get: { model.startupError != nil }, set: { if !$0 { model.startupError = nil } })) {
             Button("Entendido", role: .cancel) { model.startupError = nil }
         } message: {
@@ -369,7 +375,6 @@ struct StartupView: View {
                     .foregroundStyle(item.running && !item.removed ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                 Text(scope(item.scope)).font(.caption).foregroundStyle(.secondary)
             }
-            Button("Mostrar") { revealInFinder(item.path) }
             if busy {
                 ProgressView().controlSize(.small).frame(width: 150)
             } else if item.removed {
@@ -381,6 +386,13 @@ struct StartupView: View {
                     .frame(width: 150, alignment: .trailing)
                     .disabled(model.startupBusy != nil)
             }
+            Menu("Más") {
+                Button("Mostrar en el Finder") { revealInFinder(item.path) }
+                Divider()
+                Button("Eliminar de la computadora…", role: .destructive) { Task { await model.prepareUninstall(item) } }
+            }
+            .fixedSize()
+            .disabled(model.startupBusy != nil)
         }
         .padding(.vertical, 4)
     }
@@ -405,5 +417,65 @@ struct StartupView: View {
         case .allUsers: "Para todos los usuarios"
         case .daemon: "Servicio del sistema"
         }
+    }
+}
+
+struct UninstallSheet: View {
+    @Environment(AppModel.self) private var model
+    let plan: UninstallPlan
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(plan.paths.isEmpty ? "No hay nada para eliminar" : "Esto se va de la computadora").font(.title3.weight(.semibold))
+                Text(plan.item.what + " " + plan.item.label).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(20)
+            Divider()
+            if plan.paths.isEmpty {
+                Text("Plumero no encontró archivos de este programa que pueda mover con seguridad. Probá con el desinstalador de la app dueña.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(20)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(plan.paths, id: \.self) { path in
+                            HStack(spacing: 12) {
+                                Text(Fmt.tilde(path)).font(.callout).textSelection(.enabled)
+                                    .lineLimit(2).truncationMode(.middle)
+                                Spacer(minLength: 12)
+                                Button("Mostrar") { revealInFinder(path) }.controlSize(.small)
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 8)
+                            Divider().padding(.leading, 20)
+                        }
+                    }
+                }
+                Divider()
+                Text(note).font(.callout).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+            }
+            Divider()
+            HStack {
+                Spacer()
+                Button(plan.paths.isEmpty ? "Cerrar" : "Cancelar") { model.uninstallPlan = nil }.keyboardShortcut(.cancelAction)
+                if !plan.paths.isEmpty {
+                    Button("Eliminar (\(Fmt.disk(plan.bytes)))", role: .destructive) { Task { await model.uninstall(plan) } }
+                }
+            }
+            .padding(16)
+        }
+        .frame(width: 600)
+        .frame(minHeight: 260, maxHeight: 560)
+    }
+
+    private var note: String {
+        var text = "Se detiene y todo lo de la lista va a la Papelera, dentro de una carpeta con su ubicación original: hasta que la vacíes se puede recuperar a mano."
+        if !plan.packages.isEmpty { text += " La lista sale del recibo que dejó su instalador." }
+        else { text += " No dejó recibo de instalador, así que solo se lleva lo que arranca; pueden quedar preferencias sueltas." }
+        if plan.needsPassword { text += " macOS te va a pedir la contraseña de administrador." }
+        return text
     }
 }
